@@ -1,1 +1,633 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sistema SCADA - Monitoreo Térmico</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700&family=Roboto:wght@300;400;700&display=swap" rel="stylesheet">
+    
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        'tech': ['Orbitron', 'sans-serif'],
+                        'body': ['Roboto', 'sans-serif'],
+                    },
+                    colors: {
+                        metal: {
+                            900: '#0f172a',
+                            800: '#1e293b',
+                            700: '#334155',
+                        },
+                        neon: {
+                            blue: '#06b6d4',
+                            green: '#10b981',
+                            purple: '#a855f7',
+                            red: '#ef4444', 
+                            orange: '#f97316'
+                        }
+                    }
+                }
+            }
+        }
+    </script>
 
+    <style>
+        body { font-family: 'Roboto', sans-serif; background-color: #0b1120; color: #e2e8f0; }
+        
+        /* Efecto Cristal Metálico */
+        .glass-panel {
+            background: linear-gradient(145deg, rgba(30, 41, 59, 0.9), rgba(15, 23, 42, 0.95));
+            border: 1px solid rgba(6, 182, 212, 0.3);
+            box-shadow: 0 0 15px rgba(6, 182, 212, 0.1);
+            backdrop-filter: blur(5px);
+        }
+
+        .glass-panel-avg {
+            background: linear-gradient(145deg, rgba(40, 30, 60, 0.9), rgba(15, 23, 42, 0.95));
+            border: 1px solid rgba(168, 85, 247, 0.5);
+            box-shadow: 0 0 20px rgba(168, 85, 247, 0.2);
+            backdrop-filter: blur(5px);
+        }
+
+        .btn-glow:hover {
+            box-shadow: 0 0 20px rgba(16, 185, 129, 0.6);
+        }
+
+        .tech-font { font-family: 'Orbitron', sans-serif; }
+
+        /* Clases para estados de botones */
+        .led-btn-on {
+            background-color: rgba(16, 185, 129, 0.2);
+            border-color: #10b981;
+            box-shadow: 0 0 15px #10b981;
+            color: #10b981;
+        }
+        .led-btn-off {
+            background-color: rgba(30, 41, 59, 0.5);
+            border-color: #334155;
+            color: #64748b;
+        }
+        .disabled-control {
+            opacity: 0.5;
+            pointer-events: none;
+            cursor: not-allowed;
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col bg-[url('https://www.transparenttextures.com/patterns/carbon-fibre.png')] overflow-hidden">
+
+    <div id="authModal" class="fixed inset-0 z-[100] bg-black/95 backdrop-blur-md flex items-center justify-center">
+        <div class="glass-panel p-8 rounded-2xl w-full max-w-md text-center border-t-4 border-neon-blue">
+            <h2 class="text-3xl font-bold tech-font text-white mb-2">ACCESO AL SISTEMA</h2>
+            <p class="text-slate-400 mb-8 font-mono text-sm">SELECCIONE NIVEL DE PRIVILEGIO</p>
+
+            <div id="roleSelection" class="grid grid-cols-2 gap-4">
+                <button onclick="selectRole('operator')" class="p-6 bg-metal-800 border border-slate-600 rounded-xl hover:bg-metal-700 hover:border-neon-blue transition-all group">
+                    <i data-lucide="eye" class="w-10 h-10 mx-auto mb-3 text-slate-400 group-hover:text-neon-blue"></i>
+                    <div class="font-bold text-white">OPERARIO</div>
+                    <div class="text-xs text-slate-500 mt-1">Solo Visualización</div>
+                </button>
+                <button onclick="showAdminLogin()" class="p-6 bg-metal-800 border border-slate-600 rounded-xl hover:bg-metal-700 hover:border-neon-red transition-all group">
+                    <i data-lucide="shield-alert" class="w-10 h-10 mx-auto mb-3 text-slate-400 group-hover:text-neon-red"></i>
+                    <div class="font-bold text-white">ADMINISTRADOR</div>
+                    <div class="text-xs text-slate-500 mt-1">Control Total</div>
+                </button>
+            </div>
+
+            <div id="adminLogin" class="hidden mt-4">
+                <div class="mb-4 text-left">
+                    <label class="text-xs text-neon-red font-mono font-bold">CLAVE DE ACCESO</label>
+                    <input type="password" id="adminPass" class="w-full bg-metal-900 border border-slate-600 rounded p-3 text-white text-center tracking-[0.5em] focus:border-neon-red focus:outline-none focus:shadow-[0_0_10px_rgba(239,68,68,0.5)]" placeholder="****">
+                    <p id="loginError" class="text-red-500 text-xs mt-2 hidden">CLAVE INCORRECTA</p>
+                </div>
+                <div class="flex gap-2">
+                    <button onclick="cancelAdmin()" class="flex-1 py-2 bg-slate-700 rounded text-slate-300 hover:bg-slate-600">VOLVER</button>
+                    <button onclick="verifyAdmin()" class="flex-1 py-2 bg-neon-red text-black font-bold rounded hover:bg-red-500">ACCEDER</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <header class="bg-metal-900 border-b-2 border-neon-blue shadow-lg shadow-neon-blue/20 sticky top-0 z-50">
+        <div class="container mx-auto px-4 py-3 flex flex-col md:flex-row justify-between items-center gap-4">
+            
+            <div class="flex items-center gap-4">
+                <div class="bg-metal-800 p-2 rounded border border-neon-blue/50">
+                    <i data-lucide="cpu" class="w-8 h-8 text-neon-blue"></i>
+                </div>
+                <div>
+                    <h1 class="text-2xl font-bold tracking-wider tech-font text-white">TUVN SCADA</h1>
+                    <div class="flex items-center gap-2">
+                        <span id="userRoleBadge" class="text-[10px] px-2 py-0.5 rounded bg-slate-700 text-white font-bold tracking-wider uppercase border border-slate-500">
+                            NO IDENTIFICADO
+                        </span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="flex flex-col items-center md:items-end font-mono text-sm">
+                <div class="flex items-center gap-2 text-slate-400">
+                    <i data-lucide="calendar" class="w-4 h-4"></i>
+                    <span id="dateDisplay">--/--/----</span>
+                </div>
+                <div class="flex items-center gap-2 text-neon-green font-bold text-lg">
+                    <i data-lucide="clock" class="w-4 h-4"></i>
+                    <span id="timeDisplay">--:--:--</span>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-3">
+                <div class="bg-metal-900 border border-slate-600 px-4 py-1 rounded-full flex items-center gap-2">
+                    <div class="relative flex h-3 w-3">
+                      <span id="pingDot" class="animate-ping absolute inline-flex h-full w-full rounded-full bg-neon-green opacity-75 hidden"></span>
+                      <span id="staticDot" class="relative inline-flex rounded-full h-3 w-3 bg-red-600"></span>
+                    </div>
+                    <span id="statusText" class="text-xs font-mono text-slate-400 uppercase">OFFLINE</span>
+                </div>
+                <button onclick="location.reload()" class="bg-metal-800 p-2 rounded border border-slate-600 text-slate-400 hover:text-white" title="Cerrar Sesión">
+                    <i data-lucide="log-out" class="w-4 h-4"></i>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <main class="flex-grow container mx-auto px-4 py-8 overflow-y-auto">
+        
+        <div class="text-center mb-8">
+            <h2 class="text-3xl md:text-4xl font-bold text-white tech-font mb-2">PANEL DE CONTROL TÉRMICO</h2>
+            <div class="h-1 w-32 bg-gradient-to-r from-neon-blue to-neon-green mx-auto rounded"></div>
+        </div>
+
+        <div class="mb-8 grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div id="ctrl_led1" class="glass-panel p-4 rounded-xl flex items-center justify-between group transition-all duration-300">
+                <div class="flex items-center gap-4">
+                    <div class="p-3 bg-metal-900 rounded-full border border-slate-700 shadow-inner">
+                        <i data-lucide="lightbulb" class="w-6 h-6 text-slate-500" id="icon_led1"></i>
+                    </div>
+                    <div>
+                        <h3 class="text-white font-bold tech-font">ACTUADOR 1</h3>
+                        <p class="text-xs text-slate-400 font-mono" id="status_txt_led1">ESTADO: APAGADO</p>
+                    </div>
+                </div>
+                <button id="btn_led1" onclick="toggleLed(1)" class="px-6 py-2 rounded border font-mono font-bold transition-all duration-300 led-btn-off">
+                    OFF
+                </button>
+            </div>
+
+            <div id="ctrl_led2" class="glass-panel p-4 rounded-xl flex items-center justify-between group transition-all duration-300">
+                <div class="flex items-center gap-4">
+                    <div class="p-3 bg-metal-900 rounded-full border border-slate-700 shadow-inner">
+                        <i data-lucide="lightbulb" class="w-6 h-6 text-slate-500" id="icon_led2"></i>
+                    </div>
+                    <div>
+                        <h3 class="text-white font-bold tech-font">ACTUADOR 2</h3>
+                        <p class="text-xs text-slate-400 font-mono" id="status_txt_led2">ESTADO: APAGADO</p>
+                    </div>
+                </div>
+                <button id="btn_led2" onclick="toggleLed(2)" class="px-6 py-2 rounded border font-mono font-bold transition-all duration-300 led-btn-off">
+                    OFF
+                </button>
+            </div>
+        </div>
+
+        <div class="mb-8 flex justify-center">
+            <div class="glass-panel-avg rounded-xl overflow-hidden w-full md:w-2/3 lg:w-1/2 group relative">
+                <div class="bg-gradient-to-r from-metal-900 to-[#2e1065] p-3 border-b border-purple-500/30 flex justify-between items-center">
+                    <h3 class="text-neon-purple font-bold tech-font tracking-wide text-lg flex items-center gap-2">
+                        <i data-lucide="zap" class="w-5 h-5"></i>
+                        PROMEDIO GENERAL
+                    </h3>
+                    <span class="bg-neon-purple/20 text-neon-purple px-2 py-0.5 rounded text-xs font-mono border border-neon-purple/50">AVG-MAIN</span>
+                </div>
+                <div class="p-6 grid grid-cols-2 gap-4 items-center">
+                    <div>
+                        <div class="text-6xl md:text-7xl font-bold text-white tech-font drop-shadow-[0_0_10px_rgba(168,85,247,0.5)]" id="val_avg">--</div>
+                        <div class="text-slate-400 font-mono mt-1">TEMP MEDIA (°C)</div>
+                    </div>
+                    
+                    <div class="h-28 w-full bg-metal-900 rounded border border-purple-500/30 relative overflow-hidden">
+                        <canvas id="chart_avg"></canvas>
+                        <div class="absolute inset-0 bg-[linear-gradient(rgba(168,85,247,0.1)_1px,transparent_1px),linear-gradient(90deg,rgba(168,85,247,0.1)_1px,transparent_1px)] bg-[size:10px_10px] pointer-events-none"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+            <div class="glass-panel rounded-xl overflow-hidden group">
+                <div class="bg-gradient-to-r from-metal-800 to-metal-900 p-3 border-b border-slate-700 flex justify-between items-center">
+                    <h3 class="text-neon-blue font-bold tech-font tracking-wide">ANGAR 1</h3>
+                    <i data-lucide="thermometer" class="text-slate-500 w-5 h-5"></i>
+                </div>
+                <div class="p-4">
+                    <div class="flex justify-between items-end mb-4">
+                        <div class="text-5xl font-bold text-white tech-font" id="val1">--</div>
+                        <div class="text-slate-400 text-sm font-mono mb-2">°C</div>
+                    </div>
+                    <div class="h-24 w-full bg-metal-900 rounded border border-slate-700 relative overflow-hidden">
+                        <canvas id="chart1"></canvas>
+                    </div>
+                </div>
+            </div>
+            <div class="glass-panel rounded-xl overflow-hidden group">
+                <div class="bg-gradient-to-r from-metal-800 to-metal-900 p-3 border-b border-slate-700 flex justify-between items-center">
+                    <h3 class="text-neon-green font-bold tech-font tracking-wide">ANGAR 2</h3>
+                    <i data-lucide="thermometer" class="text-slate-500 w-5 h-5"></i>
+                </div>
+                <div class="p-4">
+                    <div class="flex justify-between items-end mb-4">
+                        <div class="text-5xl font-bold text-white tech-font" id="val2">--</div>
+                        <div class="text-slate-400 text-sm font-mono mb-2">°C</div>
+                    </div>
+                    <div class="h-24 w-full bg-metal-900 rounded border border-slate-700 relative overflow-hidden">
+                        <canvas id="chart2"></canvas>
+                    </div>
+                </div>
+            </div>
+            <div class="glass-panel rounded-xl overflow-hidden group">
+                <div class="bg-gradient-to-r from-metal-800 to-metal-900 p-3 border-b border-slate-700 flex justify-between items-center">
+                    <h3 class="text-neon-blue font-bold tech-font tracking-wide">ANGAR 3</h3>
+                    <i data-lucide="thermometer" class="text-slate-500 w-5 h-5"></i>
+                </div>
+                <div class="p-4">
+                    <div class="flex justify-between items-end mb-4">
+                        <div class="text-5xl font-bold text-white tech-font" id="val3">--</div>
+                        <div class="text-slate-400 text-sm font-mono mb-2">°C</div>
+                    </div>
+                    <div class="h-24 w-full bg-metal-900 rounded border border-slate-700 relative overflow-hidden">
+                        <canvas id="chart3"></canvas>
+                    </div>
+                </div>
+            </div>
+            <div class="glass-panel rounded-xl overflow-hidden group">
+                <div class="bg-gradient-to-r from-metal-800 to-metal-900 p-3 border-b border-slate-700 flex justify-between items-center">
+                    <h3 class="text-neon-green font-bold tech-font tracking-wide">ANGAR 4</h3>
+                    <i data-lucide="thermometer" class="text-slate-500 w-5 h-5"></i>
+                </div>
+                <div class="p-4">
+                    <div class="flex justify-between items-end mb-4">
+                        <div class="text-5xl font-bold text-white tech-font" id="val4">--</div>
+                        <div class="text-slate-400 text-sm font-mono mb-2">°C</div>
+                    </div>
+                    <div class="h-24 w-full bg-metal-900 rounded border border-slate-700 relative overflow-hidden">
+                        <canvas id="chart4"></canvas>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="mt-12 flex justify-center">
+            <button id="connectBtn" onclick="toggleConnection()" class="btn-glow bg-metal-800 border border-neon-blue text-neon-blue hover:bg-neon-blue hover:text-black font-bold py-4 px-12 rounded-full shadow-lg flex items-center gap-3 transition-all duration-300 tech-font tracking-widest">
+                <i data-lucide="bluetooth" class="w-6 h-6"></i>
+                <span>INICIAR SISTEMA</span>
+            </button>
+        </div>
+
+    </main>
+
+    <footer class="bg-metal-900 border-t border-slate-800 py-6 mt-auto">
+        <div class="container mx-auto px-4 text-center">
+            <h4 class="text-slate-500 text-xs font-bold uppercase tracking-widest mb-3">Equipo de Desarrollo</h4>
+            <div class="flex flex-wrap justify-center gap-4 text-sm font-mono text-neon-blue">
+                <span class="bg-metal-800 px-3 py-1 rounded border border-slate-700">PALACIOS JOEY</span>
+                <span class="bg-metal-800 px-3 py-1 rounded border border-slate-700">ALVAREZ ALEJANDRO</span>
+                <span class="bg-metal-800 px-3 py-1 rounded border border-slate-700">FLORES EDUARDO</span>
+            </div>
+            <p class="text-slate-600 text-[10px] mt-6">© 2025 Instituto Superior Tecnológico Vida Nueva</p>
+        </div>
+    </footer>
+
+    <script>
+        lucide.createIcons();
+
+        // --- SISTEMA DE ROLES Y LOGIN ---
+        let currentUserRole = null; // 'operator' | 'admin'
+        
+        function selectRole(role) {
+            if (role === 'operator') {
+                applyRole('operator');
+            }
+        }
+
+        function showAdminLogin() {
+            document.getElementById('roleSelection').classList.add('hidden');
+            document.getElementById('adminLogin').classList.remove('hidden');
+            document.getElementById('adminPass').value = '';
+            document.getElementById('adminPass').focus();
+        }
+
+        function cancelAdmin() {
+            document.getElementById('adminLogin').classList.add('hidden');
+            document.getElementById('roleSelection').classList.remove('hidden');
+            document.getElementById('loginError').classList.add('hidden');
+        }
+
+        function verifyAdmin() {
+            const pass = document.getElementById('adminPass').value;
+            if (pass === '1234') {
+                applyRole('admin');
+            } else {
+                document.getElementById('loginError').classList.remove('hidden');
+            }
+        }
+
+        function applyRole(role) {
+            currentUserRole = role;
+            document.getElementById('authModal').classList.add('hidden');
+            document.body.classList.remove('overflow-hidden'); // Habilitar scroll
+
+            const badge = document.getElementById('userRoleBadge');
+            const btn1 = document.getElementById('btn_led1');
+            const btn2 = document.getElementById('btn_led2');
+
+            if (role === 'admin') {
+                badge.innerText = 'ADMINISTRADOR';
+                badge.classList.replace('bg-slate-700', 'bg-neon-red');
+                badge.classList.replace('text-white', 'text-black');
+                badge.classList.replace('border-slate-500', 'border-neon-red');
+                
+                // Habilitar controles
+                btn1.classList.remove('disabled-control');
+                btn2.classList.remove('disabled-control');
+            } else {
+                badge.innerText = 'OPERARIO';
+                badge.classList.replace('bg-slate-700', 'bg-slate-600');
+                badge.classList.replace('text-white', 'text-slate-200');
+                
+                // Deshabilitar controles (solo visualización)
+                btn1.classList.add('disabled-control');
+                btn2.classList.add('disabled-control');
+            }
+        }
+
+        // --- LÓGICA DE LEDS ---
+        // Estados locales (si el dispositivo no envía feedback, usamos esto)
+        let ledStates = { 1: false, 2: false };
+
+        async function toggleLed(id) {
+            if (currentUserRole !== 'admin') return; // Seguridad extra
+            if (!bluetoothDevice || !bluetoothDevice.gatt.connected) {
+                alert("Conecte el sistema Bluetooth primero.");
+                return;
+            }
+
+            // Cambiar estado local
+            ledStates[id] = !ledStates[id];
+            
+            // Actualizar UI visualmente
+            updateLedUI(id, ledStates[id]);
+
+            // ENVIAR COMANDO POR BLUETOOTH
+            // Formato de ejemplo: 'A' para Led 1 ON, 'B' para Led 1 OFF, etc.
+            // MODIFICA ESTO SEGÚN TU CÓDIGO DE ARDUINO/ESP32
+            let command = "";
+            if(id === 1) command = ledStates[id] ? "1" : "2"; 
+            if(id === 2) command = ledStates[id] ? "3" : "4";
+            
+            await sendCommand(command);
+        }
+
+        function updateLedUI(id, isOn) {
+            const btn = document.getElementById(`btn_led${id}`);
+            const icon = document.getElementById(`icon_led${id}`);
+            const txt = document.getElementById(`status_txt_led${id}`);
+
+            if (isOn) {
+                btn.innerText = "ON";
+                btn.classList.replace('led-btn-off', 'led-btn-on');
+                icon.classList.add('text-neon-green');
+                icon.classList.remove('text-slate-500');
+                txt.innerText = "ESTADO: ENCENDIDO";
+                txt.classList.add('text-neon-green');
+            } else {
+                btn.innerText = "OFF";
+                btn.classList.replace('led-btn-on', 'led-btn-off');
+                icon.classList.remove('text-neon-green');
+                icon.classList.add('text-slate-500');
+                txt.innerText = "ESTADO: APAGADO";
+                txt.classList.remove('text-neon-green');
+            }
+        }
+
+        async function sendCommand(cmd) {
+            try {
+                if (!bleCharacteristic) return;
+                const encoder = new TextEncoder();
+                await bleCharacteristic.writeValue(encoder.encode(cmd));
+                console.log("Comando enviado:", cmd);
+            } catch (error) {
+                console.error("Error al enviar comando:", error);
+            }
+        }
+
+        // --- CONFIGURACIÓN DE GRÁFICOS (Chart.js) ---
+        const commonChartOptions = {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: { legend: { display: false } },
+            scales: {
+                x: { display: false },
+                y: { display: false, min: 0, max: 50 }
+            },
+            elements: {
+                point: { radius: 0 },
+                line: { tension: 0.4, borderWidth: 2 }
+            },
+            animation: { duration: 0 }
+        };
+
+        let charts = [];
+        const ctxIds = ['chart1', 'chart2', 'chart3', 'chart4', 'chart_avg'];
+        const chartColors = ['#06b6d4', '#10b981', '#06b6d4', '#10b981', '#a855f7'];
+
+        function initCharts() {
+            ctxIds.forEach((id, index) => {
+                const ctx = document.getElementById(id).getContext('2d');
+                const initialData = Array(30).fill(20); 
+                
+                charts[index] = new Chart(ctx, {
+                    type: 'line',
+                    data: {
+                        labels: Array(30).fill(''),
+                        datasets: [{
+                            data: initialData,
+                            borderColor: chartColors[index],
+                            backgroundColor: chartColors[index] + '20',
+                            fill: true
+                        }]
+                    },
+                    options: commonChartOptions
+                });
+            });
+        }
+        
+        initCharts();
+
+        function updateChart(index, newValue) {
+            const chart = charts[index];
+            const data = chart.data.datasets[0].data;
+            data.push(newValue); 
+            data.shift();
+            chart.update();
+        }
+
+        // --- RELOJ ---
+        function updateClock() {
+            const now = new Date();
+            const optionsDate = { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' };
+            document.getElementById('dateDisplay').textContent = now.toLocaleDateString('es-EC', optionsDate).toUpperCase();
+            document.getElementById('timeDisplay').textContent = now.toLocaleTimeString('es-EC');
+        }
+        setInterval(updateClock, 1000);
+        updateClock();
+
+        // --- BLUETOOTH ---
+        const serviceUuid = "4fafc201-1fb5-459e-8fcc-c5c9c331914b";
+        const characteristicUuid = "beb5483e-36e1-4688-b7f5-ea07361b26a8";
+        let bluetoothDevice;
+        let bleCharacteristic;
+
+        const connectBtn = document.getElementById('connectBtn');
+        const statusText = document.getElementById('statusText');
+        const pingDot = document.getElementById('pingDot');
+        const staticDot = document.getElementById('staticDot');
+        
+        const valElements = [
+            document.getElementById('val1'),
+            document.getElementById('val2'),
+            document.getElementById('val3'),
+            document.getElementById('val4')
+        ];
+        const valAvgElement = document.getElementById('val_avg');
+
+        async function toggleConnection() {
+            if (bluetoothDevice && bluetoothDevice.gatt.connected) {
+                disconnect();
+            } else {
+                connect();
+            }
+        }
+
+        async function connect() {
+            try {
+                connectBtn.innerHTML = '<span class="animate-spin">⌛</span> ESTABLECIENDO ENLACE...';
+                
+                bluetoothDevice = await navigator.bluetooth.requestDevice({
+                    filters: [{ name: 'TUVN_Termometros' }],
+                    optionalServices: [serviceUuid]
+                });
+
+                bluetoothDevice.addEventListener('gattserverdisconnected', onDisconnected);
+
+                const server = await bluetoothDevice.gatt.connect();
+                const service = await server.getPrimaryService(serviceUuid);
+                bleCharacteristic = await service.getCharacteristic(characteristicUuid);
+
+                await bleCharacteristic.startNotifications();
+                bleCharacteristic.addEventListener('characteristicvaluechanged', handleData);
+
+                updateUIConnected();
+
+            } catch (error) {
+                console.log('Error:', error);
+                updateUIDisconnected();
+            }
+        }
+
+        function disconnect() {
+            if (bluetoothDevice && bluetoothDevice.gatt.connected) {
+                bluetoothDevice.gatt.disconnect();
+            }
+        }
+
+        function onDisconnected() {
+            updateUIDisconnected();
+        }
+
+        // --- PROCESAMIENTO DE DATOS ---
+        function handleData(event) {
+            const value = event.target.value;
+            const decoder = new TextDecoder('utf-8');
+            const jsonString = decoder.decode(value);
+
+            try {
+                // Formato esperado: {"s1":20,"s2":20,"s3":20,"s4":20,"avg":20, "l1":1, "l2":0}
+                // Nota: Si tu arduino envía el estado de los leds (l1, l2), el operario podrá verlo aquí.
+                const data = JSON.parse(jsonString);
+                const keys = ['s1', 's2', 's3', 's4'];
+
+                // 1. Actualizar Sensores
+                keys.forEach((key, index) => {
+                    if (data[key] !== undefined) {
+                        const temp = parseFloat(data[key]);
+                        valElements[index].innerText = temp.toFixed(1);
+                        updateChart(index, temp);
+                    }
+                });
+
+                // 2. Actualizar Promedio
+                if (data.avg !== undefined) {
+                    const avgTemp = parseFloat(data.avg);
+                    valAvgElement.innerText = avgTemp.toFixed(1);
+                    updateChart(4, avgTemp);
+                }
+
+                // 3. Actualizar Estado LEDs (Si el Arduino envía feedback)
+                // Si el Arduino envía "l1": 1 o 0, actualizamos la interfaz para el Operario
+                if (data.l1 !== undefined) {
+                    ledStates[1] = (data.l1 == 1);
+                    updateLedUI(1, ledStates[1]);
+                }
+                if (data.l2 !== undefined) {
+                    ledStates[2] = (data.l2 == 1);
+                    updateLedUI(2, ledStates[2]);
+                }
+
+                pingDot.classList.remove('hidden');
+                setTimeout(() => { pingDot.classList.add('hidden'); }, 200);
+
+            } catch (e) {
+                console.error("Error JSON:", e);
+            }
+        }
+
+        function updateUIConnected() {
+            connectBtn.innerHTML = 'DESCONECTAR SISTEMA';
+            connectBtn.classList.replace('border-neon-blue', 'border-red-500');
+            connectBtn.classList.replace('text-neon-blue', 'text-red-500');
+            connectBtn.classList.remove('hover:bg-neon-blue');
+            connectBtn.classList.add('hover:bg-red-900', 'hover:text-white');
+            
+            statusText.innerText = "ONLINE";
+            statusText.classList.replace('text-slate-400', 'text-neon-green');
+            staticDot.classList.replace('bg-red-600', 'bg-neon-green');
+            staticDot.classList.add('animate-pulse');
+        }
+
+        function updateUIDisconnected() {
+            connectBtn.innerHTML = '<i data-lucide="bluetooth" class="w-6 h-6"></i> INICIAR SISTEMA';
+            lucide.createIcons();
+            
+            connectBtn.classList.replace('border-red-500', 'border-neon-blue');
+            connectBtn.classList.replace('text-red-500', 'text-neon-blue');
+            connectBtn.classList.remove('hover:bg-red-900', 'hover:text-white');
+            connectBtn.classList.add('hover:bg-neon-blue', 'hover:text-black');
+
+            statusText.innerText = "OFFLINE";
+            statusText.classList.replace('text-neon-green', 'text-slate-400');
+            staticDot.classList.replace('bg-neon-green', 'bg-red-600');
+            staticDot.classList.remove('animate-pulse');
+            pingDot.classList.add('hidden');
+
+            valElements.forEach(el => el.innerText = "--");
+            valAvgElement.innerText = "--";
+        }
+    </script>
+</body>
+</html>
