@@ -39,29 +39,22 @@
 
     <style>
         body { font-family: 'Roboto', sans-serif; background-color: #0b1120; color: #e2e8f0; }
-        
-        /* Efecto Cristal Metálico */
         .glass-panel {
             background: linear-gradient(145deg, rgba(30, 41, 59, 0.9), rgba(15, 23, 42, 0.95));
             border: 1px solid rgba(6, 182, 212, 0.3);
             box-shadow: 0 0 15px rgba(6, 182, 212, 0.1);
             backdrop-filter: blur(5px);
         }
-
         .glass-panel-avg {
             background: linear-gradient(145deg, rgba(40, 30, 60, 0.9), rgba(15, 23, 42, 0.95));
             border: 1px solid rgba(168, 85, 247, 0.5);
             box-shadow: 0 0 20px rgba(168, 85, 247, 0.2);
             backdrop-filter: blur(5px);
         }
-
         .btn-glow:hover {
             box-shadow: 0 0 20px rgba(16, 185, 129, 0.6);
         }
-
         .tech-font { font-family: 'Orbitron', sans-serif; }
-
-        /* Clases para estados de botones */
         .led-btn-on {
             background-color: rgba(16, 185, 129, 0.2);
             border-color: #10b981;
@@ -150,7 +143,8 @@
                     </div>
                     <span id="statusText" class="text-xs font-mono text-slate-400 uppercase">OFFLINE</span>
                 </div>
-                <button onclick="location.reload()" class="bg-metal-800 p-2 rounded border border-slate-600 text-slate-400 hover:text-white" title="Cerrar Sesión">
+                <!-- Cambié location.reload() por logout() para no recargar la página -->
+                <button onclick="logout()" class="bg-metal-800 p-2 rounded border border-slate-600 text-slate-400 hover:text-white" title="Cerrar Sesión">
                     <i data-lucide="log-out" class="w-4 h-4"></i>
                 </button>
             </div>
@@ -307,8 +301,17 @@
         lucide.createIcons();
 
         // --- SISTEMA DE ROLES Y LOGIN ---
-        let currentUserRole = null; // 'operator' | 'admin'
-        
+        let currentUserRole = null; // 'operator' | 'admin' | null
+        // Notas: no desconectamos al cambiar rol; solo enviamos '0' al ESP cuando entramos en operario/logout para garantizar modo automático.
+
+        function showAuthModal() {
+            document.getElementById('authModal').classList.remove('hidden');
+            document.body.classList.add('overflow-hidden');
+            document.getElementById('roleSelection').classList.remove('hidden');
+            document.getElementById('adminLogin').classList.add('hidden');
+            document.getElementById('loginError').classList.add('hidden');
+        }
+
         function selectRole(role) {
             if (role === 'operator') {
                 applyRole('operator');
@@ -337,6 +340,7 @@
             }
         }
 
+        // applyRole ahora también intenta restaurar el modo automático si se selecciona operador.
         function applyRole(role) {
             currentUserRole = role;
             document.getElementById('authModal').classList.add('hidden');
@@ -355,7 +359,8 @@
                 // Habilitar controles
                 btn1.classList.remove('disabled-control');
                 btn2.classList.remove('disabled-control');
-            } else {
+
+            } else if (role === 'operator') {
                 badge.innerText = 'OPERARIO';
                 badge.classList.replace('bg-slate-700', 'bg-slate-600');
                 badge.classList.replace('text-white', 'text-slate-200');
@@ -363,11 +368,34 @@
                 // Deshabilitar controles (solo visualización)
                 btn1.classList.add('disabled-control');
                 btn2.classList.add('disabled-control');
+
+                // Pedimos al ESP volver a modo automático si estamos conectados
+                try { sendCommand('0'); } catch (e) { console.warn("No conectado: no se envió comando '0'"); }
+            } else {
+                // Caso no autenticado (por ejemplo logout)
+                badge.innerText = 'NO IDENTIFICADO';
+                badge.classList.remove('bg-neon-red','bg-slate-600');
+                badge.classList.add('bg-slate-700');
+                badge.classList.replace('text-black','text-white');
+                badge.classList.replace('border-neon-red','border-slate-500');
+
+                btn1.classList.add('disabled-control');
+                btn2.classList.add('disabled-control');
+
+                try { sendCommand('0'); } catch (e) { console.warn("No conectado: no se envió comando '0'"); }
             }
         }
 
+        // logout ahora muestra el modal sin recargar y sin desconectar BLE; deja todo en "NO IDENTIFICADO"
+        function logout() {
+            // Poner UI en no identificado
+            currentUserRole = null;
+            applyRole(null);
+            // Mostrar modal (sin recargar)
+            showAuthModal();
+        }
+
         // --- LÓGICA DE LEDS ---
-        // Estados locales (si el dispositivo no envía feedback, usamos esto)
         let ledStates = { 1: false, 2: false };
 
         async function toggleLed(id) {
@@ -384,8 +412,6 @@
             updateLedUI(id, ledStates[id]);
 
             // ENVIAR COMANDO POR BLUETOOTH
-            // Formato de ejemplo: 'A' para Led 1 ON, 'B' para Led 1 OFF, etc.
-            // MODIFICA ESTO SEGÚN TU CÓDIGO DE ARDUINO/ESP32
             let command = "";
             if(id === 1) command = ledStates[id] ? "1" : "2"; 
             if(id === 2) command = ledStates[id] ? "3" : "4";
@@ -415,6 +441,7 @@
             }
         }
 
+        // --- ENVIAR COMANDOS BLE ---
         async function sendCommand(cmd) {
             try {
                 if (!bleCharacteristic) return;
@@ -426,7 +453,7 @@
             }
         }
 
-        // --- CONFIGURACIÓN DE GRÁFICOS (Chart.js) ---
+        // --- GRÁFICOS ---
         const commonChartOptions = {
             responsive: true,
             maintainAspectRatio: false,
@@ -548,6 +575,8 @@
 
         function onDisconnected() {
             updateUIDisconnected();
+            // Al desconectar por pérdida de señal, dejamos rol pero forzamos AUTO por seguridad
+            try { sendCommand('0'); } catch (e) {}
         }
 
         // --- PROCESAMIENTO DE DATOS ---
@@ -557,8 +586,6 @@
             const jsonString = decoder.decode(value);
 
             try {
-                // Formato esperado: {"s1":20,"s2":20,"s3":20,"s4":20,"avg":20, "l1":1, "l2":0}
-                // Nota: Si tu arduino envía el estado de los leds (l1, l2), el operario podrá verlo aquí.
                 const data = JSON.parse(jsonString);
                 const keys = ['s1', 's2', 's3', 's4'];
 
@@ -579,7 +606,6 @@
                 }
 
                 // 3. Actualizar Estado LEDs (Si el Arduino envía feedback)
-                // Si el Arduino envía "l1": 1 o 0, actualizamos la interfaz para el Operario
                 if (data.l1 !== undefined) {
                     ledStates[1] = (data.l1 == 1);
                     updateLedUI(1, ledStates[1]);
